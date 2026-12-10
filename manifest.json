@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Subscriptions, Sorted",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Replaces YouTube's subscriptions page with every upload from the channels you follow, newest first. No 'Most relevant', no Shorts.",
   "permissions": ["storage", "unlimitedStorage", "alarms"],
   "host_permissions": ["https://www.youtube.com/*"],
