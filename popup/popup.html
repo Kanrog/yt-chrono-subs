@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Subscriptions, Sorted</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <h1>Subscriptions, Sorted</h1>
+
+  <label class="row">
+    <span>Replace the subscriptions page</span>
+    <input type="checkbox" id="enabled">
+  </label>
+
+  <label class="row">
+    <span>Include Shorts</span>
+    <input type="checkbox" id="showShorts">
+  </label>
+
+  <label class="row">
+    <span>Include livestreams</span>
+    <input type="checkbox" id="showLive">
+  </label>
+
+  <label class="row">
+    <span>Show uploads from the last <small>(days, 0 = all)</small></span>
+    <input type="number" id="maxAgeDays" min="0" max="3650" step="1">
+  </label>
+
+  <label class="row">
+    <span>Re-check channels every <small>(minutes)</small></span>
+    <input type="number" id="refreshMinutes" min="5" max="1440" step="1">
+  </label>
+
+  <div class="buttons">
+    <button id="refresh">Refresh now</button>
+    <button id="clear">Clear cache</button>
+  </div>
+
+  <p id="msg"></p>
+
+  <script src="../src/feed.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

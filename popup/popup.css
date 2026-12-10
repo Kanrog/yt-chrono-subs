@@ -1,0 +1,72 @@
+body {
+  width: 320px;
+  margin: 0;
+  padding: 16px;
+  background: #0f0f0f;
+  color: #f1f1f1;
+  font: 14px/1.4 "Roboto", "Segoe UI", Arial, sans-serif;
+}
+
+h1 {
+  margin: 0 0 12px;
+  font-size: 16px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid #272727;
+  cursor: pointer;
+}
+
+.row small {
+  color: #aaa;
+}
+
+input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: #ff0033;
+}
+
+input[type="number"] {
+  width: 64px;
+  padding: 4px 6px;
+  border: 1px solid #3f3f3f;
+  border-radius: 6px;
+  background: #121212;
+  color: inherit;
+}
+
+.buttons {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+button {
+  flex: 1;
+  height: 34px;
+  border: 0;
+  border-radius: 17px;
+  background: #272727;
+  color: inherit;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+button:hover {
+  background: #3f3f3f;
+}
+
+#msg {
+  min-height: 18px;
+  margin: 10px 0 0;
+  color: #aaa;
+  font-size: 12px;
+}

@@ -1,0 +1,177 @@
+/* Hide YouTube's own subscriptions content while the sorted feed is on. */
+html.ycs-on:not(.ycs-native) [ycs-host] > :not(#ycs-root) {
+  display: none !important;
+}
+
+html:not(.ycs-on) #ycs-root,
+html.ycs-native #ycs-grid,
+html.ycs-native #ycs-more {
+  display: none !important;
+}
+
+#ycs-root {
+  box-sizing: border-box;
+  width: 100%;
+  flex: 1 1 100%;
+  max-width: 2400px;
+  margin: 0 auto;
+  padding: 24px 24px 64px;
+  color: var(--yt-spec-text-primary, #f1f1f1);
+  font-family: "Roboto", "Arial", sans-serif;
+}
+
+html.ycs-native #ycs-root {
+  padding-bottom: 0;
+}
+
+#ycs-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 24px;
+}
+
+#ycs-header h2 {
+  margin: 0;
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 700;
+}
+
+#ycs-status {
+  flex: 1 1 auto;
+  font-size: 13px;
+  color: var(--yt-spec-text-secondary, #aaa);
+}
+
+#ycs-status.ycs-error {
+  color: #ff6b6b;
+}
+
+.ycs-btn {
+  height: 36px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 18px;
+  background: var(--yt-spec-badge-chip-background, rgba(255, 255, 255, 0.1));
+  color: inherit;
+  font: 500 14px "Roboto", "Arial", sans-serif;
+  cursor: pointer;
+}
+
+.ycs-btn:hover {
+  background: var(--yt-spec-button-chip-background-hover, rgba(255, 255, 255, 0.2));
+}
+
+#ycs-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 40px 16px;
+}
+
+#ycs-more {
+  height: 1px;
+}
+
+.ycs-empty {
+  grid-column: 1 / -1;
+  padding: 48px 0;
+  text-align: center;
+  font-size: 16px;
+  color: var(--yt-spec-text-secondary, #aaa);
+}
+
+.ycs-card {
+  min-width: 0;
+}
+
+.ycs-thumb {
+  position: relative;
+  display: block;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--yt-spec-additive-background, rgba(255, 255, 255, 0.1));
+}
+
+/* hqdefault.jpg is 4:3 with black bars; cover crops them away. */
+.ycs-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.ycs-badge {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.8);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
+.ycs-badge.ycs-new {
+  right: auto;
+  left: 8px;
+  background: #cc0000;
+}
+
+.ycs-details {
+  display: flex;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.ycs-avatar {
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--yt-spec-additive-background, rgba(255, 255, 255, 0.1));
+}
+
+.ycs-avatar img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.ycs-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ycs-text a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.ycs-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin-bottom: 4px;
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 500;
+}
+
+.ycs-channel,
+.ycs-meta {
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--yt-spec-text-secondary, #aaa) !important;
+}
+
+.ycs-channel:hover {
+  color: var(--yt-spec-text-primary, #f1f1f1) !important;
+}
