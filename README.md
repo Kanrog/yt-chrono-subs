@@ -1,4 +1,6 @@
-<img src="icons/icon.svg" alt="" width="96" height="96" align="left">
+<p align="center">
+  <img src="icons/icon.png" width="128" height="128" alt="Subscription Cleaner icon">
+</p>
 
 # Subscriptions, Sorted
 
