@@ -1,3 +1,5 @@
+<img src="icons/icon.svg" alt="" width="96" height="96" align="left">
+
 # Subscriptions, Sorted
 
 A browser extension that turns YouTube's subscriptions page back into what it should be:
