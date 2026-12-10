@@ -21,7 +21,11 @@
     progress: 'ycs_progress',
     force: 'ycs_forceRefresh',
     lastSeen: 'ycs_lastSeen',
+    update: 'ycs_update',
   };
+
+  YCS.REPO_URL = 'https://github.com/Kanrog/yt-chrono-subs';
+  YCS.UPDATE_GUIDE_URL = 'https://github.com/Kanrog/yt-chrono-subs#updating';
 
   const ORIGIN = 'https://www.youtube.com';
   const CHANNELS_TTL = 12 * 60 * 60 * 1000;

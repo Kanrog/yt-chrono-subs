@@ -66,6 +66,45 @@ async function refresh(force = false) {
   }
 }
 
+// ---------- update check (testers install from GitHub, so Chrome won't auto-update) ----------
+
+const UPDATE_CHECK_MS = 12 * 60 * 60 * 1000;
+
+function isNewer(latest, current) {
+  const a = latest.split('.').map(Number);
+  const b = current.split('.').map(Number);
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const x = a[i] || 0;
+    const y = b[i] || 0;
+    if (x !== y) return x > y;
+  }
+  return false;
+}
+
+async function checkForUpdate() {
+  const prev = (await chrome.storage.local.get(YCS.KEYS.update))[YCS.KEYS.update];
+  if (prev?.checkedAt && Date.now() - prev.checkedAt < UPDATE_CHECK_MS) return;
+  const current = chrome.runtime.getManifest().version;
+  try {
+    const res = await fetch('https://api.github.com/repos/Kanrog/yt-chrono-subs/releases/latest', {
+      headers: { Accept: 'application/vnd.github+json' },
+    });
+    if (!res.ok) throw new Error(`GitHub ${res.status}`);
+    const release = await res.json();
+    const latest = String(release.tag_name || '').replace(/^v/, '');
+    await chrome.storage.local.set({
+      [YCS.KEYS.update]: {
+        checkedAt: Date.now(),
+        latest,
+        available: /^\d+(\.\d+)*$/.test(latest) && isNewer(latest, current),
+      },
+    });
+  } catch (e) {
+    console.warn('[Subscriptions, Sorted] update check failed:', e.message);
+    await chrome.storage.local.set({ [YCS.KEYS.update]: { ...prev, checkedAt: Date.now() } });
+  }
+}
+
 async function ensureAlarm() {
   if (!(await chrome.alarms.get(ALARM))) {
     await chrome.alarms.create(ALARM, { periodInMinutes: ALARM_MINUTES, delayInMinutes: 1 });
@@ -73,7 +112,10 @@ async function ensureAlarm() {
 }
 
 chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === ALARM) refresh(false);
+  if (alarm.name === ALARM) {
+    refresh(false);
+    checkForUpdate();
+  }
 });
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
@@ -83,6 +125,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
 });
 
-chrome.runtime.onInstalled.addListener(ensureAlarm);
+chrome.runtime.onInstalled.addListener(async () => {
+  // A fresh install or update: forget the old "update available" result.
+  await chrome.storage.local.remove(YCS.KEYS.update);
+  await ensureAlarm();
+  checkForUpdate();
+});
 chrome.runtime.onStartup.addListener(ensureAlarm);
 ensureAlarm();

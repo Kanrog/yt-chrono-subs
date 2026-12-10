@@ -49,6 +49,21 @@ html.ycs-native #ycs-root {
   color: #ff6b6b;
 }
 
+.ycs-update {
+  color: #ff4e45;
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.ycs-update:hover {
+  text-decoration: underline;
+}
+
+.ycs-update[hidden] {
+  display: none;
+}
+
 .ycs-btn {
   height: 36px;
   padding: 0 16px;

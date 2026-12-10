@@ -6,7 +6,9 @@
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-  <h1>Subscriptions, Sorted</h1>
+  <h1>Subscriptions, Sorted <small id="version"></small></h1>
+
+  <a id="update" class="update" target="_blank" hidden></a>
 
   <label class="row">
     <span>Replace the subscriptions page</span>
@@ -39,6 +41,10 @@
   </div>
 
   <p id="msg"></p>
+
+  <p class="links">
+    <a id="report" target="_blank">Report a problem</a>
+  </p>
 
   <script src="../src/feed.js"></script>
   <script src="popup.js"></script>

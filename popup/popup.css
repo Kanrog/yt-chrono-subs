@@ -64,6 +64,39 @@ button:hover {
   background: #3f3f3f;
 }
 
+h1 small {
+  color: #aaa;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.update {
+  display: block;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #3a1a1a;
+  color: #ff8a8a;
+  text-decoration: none;
+}
+
+.update[hidden] {
+  display: none;
+}
+
+.update:hover {
+  text-decoration: underline;
+}
+
+.links {
+  margin: 8px 0 0;
+  font-size: 12px;
+}
+
+.links a {
+  color: #3ea6ff;
+}
+
 #msg {
   min-height: 18px;
   margin: 10px 0 0;

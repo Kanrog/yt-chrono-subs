@@ -105,7 +105,15 @@
       const on = document.documentElement.classList.toggle('ycs-native');
       nativeBtn.textContent = on ? 'Show sorted feed' : "Show YouTube's version";
     });
-    header.append(refreshBtn, nativeBtn);
+    const updateLink = el('a', 'ycs-update');
+    updateLink.id = 'ycs-update';
+    updateLink.target = '_blank';
+    updateLink.rel = 'noopener';
+    updateLink.href = YCS.UPDATE_GUIDE_URL;
+    updateLink.hidden = true;
+
+    header.append(updateLink, refreshBtn, nativeBtn);
+    chrome.storage.local.get(K.update).then((s) => showUpdate(s[K.update]));
 
     grid = el('div');
     grid.id = 'ycs-grid';
@@ -130,6 +138,13 @@
     }
     host.setAttribute('ycs-host', '');
     if (root.parentElement !== host || host.firstElementChild !== root) host.prepend(root);
+  }
+
+  function showUpdate(update) {
+    const link = root?.querySelector('#ycs-update');
+    if (!link) return;
+    link.hidden = !update?.available;
+    if (update?.available) link.textContent = `Update ${update.latest} available`;
   }
 
   function setStatus(text, isError = false) {
@@ -350,6 +365,7 @@
     if (changes[K.feeds]) cache = changes[K.feeds].newValue || {};
     if (changes[K.channels]?.newValue?.list) channels = changes[K.channels].newValue.list;
     if (changes[K.progress]) progress = changes[K.progress].newValue || null;
+    if (changes[K.update]) showUpdate(changes[K.update].newValue);
     if (!isActive()) return;
     if (changes[K.force]) load(true);
     else if (changes[K.feeds] || changes[K.channels]) queueRender();

@@ -5,6 +5,16 @@
   const msg = document.getElementById('msg');
   const settings = await YCS.getSettings();
 
+  document.getElementById('version').textContent = 'v' + chrome.runtime.getManifest().version;
+  document.getElementById('report').href = `${YCS.REPO_URL}/issues/new/choose`;
+  const update = (await chrome.storage.local.get(YCS.KEYS.update))[YCS.KEYS.update];
+  if (update?.available) {
+    const link = document.getElementById('update');
+    link.textContent = `Version ${update.latest} is available. How to update →`;
+    link.href = YCS.UPDATE_GUIDE_URL;
+    link.hidden = false;
+  }
+
   for (const [key, value] of Object.entries(settings)) {
     const input = document.getElementById(key);
     if (!input) continue;
