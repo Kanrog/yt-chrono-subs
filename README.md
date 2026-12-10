@@ -12,8 +12,9 @@ A Chrome extension that turns YouTube's subscriptions page back into what it sho
 4. Open <https://www.youtube.com/feed/subscriptions>.
 
 The first visit checks every channel you subscribe to, so it can take a little while with
-hundreds of subscriptions. After that it shows the cached list instantly and only re-checks
-channels that haven't been checked recently.
+hundreds of subscriptions (the most active channels are checked first, so the top of the
+list fills in quickly). After that the extension keeps the list fresh in the background,
+and the page shows it instantly.
 
 After changing the code, press the reload icon on the extension's card in
 `chrome://extensions` and refresh the YouTube tab.
@@ -35,6 +36,17 @@ can be missing. This extension doesn't use it.
 4. **The page.** On `/feed/subscriptions` YouTube's own sections are hidden and the sorted
    grid is shown in their place. A button switches back to YouTube's version if you ever need it.
 
+### Keeping it fast
+
+- **Background refresh.** A background worker wakes every 5 minutes and re-checks the
+  channels that are due, so the page never has to wait for a full check.
+- **Per-channel schedule.** How often a channel is checked depends on when it last posted:
+  posted in the last day, every 15 minutes (the popup setting); in the last week, every hour;
+  longer ago, every 6 hours.
+- **Active channels first.** Each check starts with the channels that posted most recently.
+- **12 requests at a time**, dropping to 4 if YouTube answers "too many requests".
+- **No full redraws.** Cards are reused when new uploads arrive, so the grid doesn't flash.
+
 Nothing leaves your browser: all requests go to `www.youtube.com`, and the cache lives in
 `chrome.storage.local`.
 
@@ -46,10 +58,10 @@ Nothing leaves your browser: all requests go to `www.youtube.com`, and the cache
 | Include Shorts | off |
 | Include livestreams | off |
 | Show uploads from the last N days (0 = all) | 30 |
-| Re-check channels every N minutes | 20 |
+| Re-check active channels every N minutes | 15 |
 
-**Refresh now** re-checks everything on any open subscriptions tab. **Clear cache** forgets
-the channel list and all feeds.
+**Refresh now** re-checks every channel. **Clear cache** forgets the channel list and all
+feeds; open the subscriptions page to rebuild them.
 
 ## Limitations
 
@@ -67,7 +79,8 @@ the channel list and all feeds.
 
 ```
 manifest.json       Manifest V3
-src/feed.js         channel list, feed fetching, cache, sorting
+background.js       background refresh on a 5-minute timer; the only writer of the feed cache
+src/feed.js         channel list, feed fetching, scheduling, cache, sorting
 src/content.js      hides YouTube's sections, draws the grid, infinite scroll
 src/styles.css      grid styling using YouTube's own colour variables (dark and light)
 popup/              settings popup

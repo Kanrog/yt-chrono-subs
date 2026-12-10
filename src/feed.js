@@ -1,6 +1,7 @@
-// Data layer: reads your subscription list, fetches each channel's public
-// upload feed, caches everything in chrome.storage.local and builds one
-// list sorted newest first.
+// Data layer, shared by the page script, the popup and the background worker:
+// reads your subscription list, fetches each channel's public upload feed,
+// caches everything in chrome.storage.local and builds one list sorted
+// newest first.
 'use strict';
 
 (() => {
@@ -11,24 +12,33 @@
     showShorts: false,
     showLive: false,
     maxAgeDays: 30, // 0 = no limit
-    refreshMinutes: 20,
+    refreshMinutes: 15, // how often channels that posted in the last day are checked
+  };
+
+  YCS.KEYS = {
+    channels: 'ycs_channels',
+    feeds: 'ycs_feeds',
+    progress: 'ycs_progress',
+    force: 'ycs_forceRefresh',
+    lastSeen: 'ycs_lastSeen',
   };
 
   const ORIGIN = 'https://www.youtube.com';
-  const CHANNELS_KEY = 'ycs_channels';
-  const FEEDS_KEY = 'ycs_feeds';
   const CHANNELS_TTL = 12 * 60 * 60 * 1000;
-  const CONCURRENCY = 6;
+  const HOUR = 60 * 60 * 1000;
+  const DAY = 24 * HOUR;
+
+  // Parallel feed requests. Drops to the slow limit if YouTube starts
+  // answering "too many requests".
+  const FAST_LIMIT = 12;
+  const SLOW_LIMIT = 4;
+  const SAVE_EVERY_MS = 1500;
 
   // Every channel has auto-generated playlists derived from its ID:
   // UULF = long-form videos only, UUSH = Shorts only, UULV = livestreams only.
   const PLAYLIST_PREFIX = { videos: 'UULF', shorts: 'UUSH', live: 'UULV' };
 
-  const NS = {
-    atom: 'http://www.w3.org/2005/Atom',
-    yt: 'http://www.youtube.com/xml/schemas/2015',
-    media: 'http://search.yahoo.com/mrss/',
-  };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   YCS.getSettings = async () => ({
     ...YCS.DEFAULTS,
@@ -199,15 +209,7 @@
     return res.json();
   }
 
-  async function pool(items, n, fn) {
-    let i = 0;
-    const workers = Array.from({ length: Math.min(n, items.length) }, async () => {
-      while (i < items.length) await fn(items[i++]);
-    });
-    await Promise.all(workers);
-  }
-
-  // ---------- subscription list ----------
+  // ---------- subscription list (page only: needs your YouTube cookies) ----------
 
   async function fetchChannelList() {
     const res = await fetch(`${ORIGIN}/feed/channels`, { credentials: 'include' });
@@ -242,7 +244,7 @@
   }
 
   YCS.getChannels = async (force = false) => {
-    const stored = (await chrome.storage.local.get(CHANNELS_KEY))[CHANNELS_KEY];
+    const stored = (await chrome.storage.local.get(YCS.KEYS.channels))[YCS.KEYS.channels];
     if (!force && stored?.list?.length && Date.now() - stored.fetchedAt < CHANNELS_TTL) return stored;
     try {
       const { list, partial } = await fetchChannelList();
@@ -251,7 +253,7 @@
         throw new Error('No subscriptions found. Are you signed in to YouTube?');
       }
       const entry = { fetchedAt: Date.now(), list, partial };
-      await chrome.storage.local.set({ [CHANNELS_KEY]: entry });
+      await chrome.storage.local.set({ [YCS.KEYS.channels]: entry });
       return entry;
     } catch (e) {
       if (stored?.list?.length) {
@@ -262,53 +264,95 @@
     }
   };
 
-  // ---------- upload feeds ----------
+  // ---------- upload feeds (page or background worker) ----------
 
-  function tagText(parent, ns, name) {
-    return parent.getElementsByTagNameNS(ns, name)[0]?.textContent?.trim() || '';
+  const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+  function decodeEntities(s) {
+    return s.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (m, e) => {
+      if (e[0] === '#') {
+        const code = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+        return Number.isFinite(code) ? String.fromCodePoint(code) : m;
+      }
+      return ENTITIES[e.toLowerCase()] ?? m;
+    });
   }
 
-  async function fetchPlaylistFeed(playlistId, kind) {
-    const res = await fetch(`${ORIGIN}/feeds/videos.xml?playlist_id=${playlistId}`, { credentials: 'omit' });
-    // 404 = the channel has nothing of this kind (e.g. no Shorts).
-    if (res.status === 404) return [];
-    if (!res.ok) throw new Error(`feed ${playlistId}: ${res.status}`);
-    const doc = new DOMParser().parseFromString(await res.text(), 'application/xml');
-    if (doc.getElementsByTagName('parsererror').length) throw new Error(`feed ${playlistId}: bad XML`);
+  // Plain-text parsing, because the background worker has no DOMParser.
+  YCS.parseFeed = (xml, kind) => {
     const out = [];
-    for (const entry of doc.getElementsByTagNameNS(NS.atom, 'entry')) {
-      const id = tagText(entry, NS.yt, 'videoId');
-      const published = Date.parse(tagText(entry, NS.atom, 'published'));
+    for (const chunk of xml.split('<entry>').slice(1)) {
+      const entry = chunk.split('</entry>')[0];
+      const id = entry.match(/<yt:videoId>([^<]+)<\/yt:videoId>/)?.[1]?.trim();
+      const published = Date.parse(entry.match(/<published>([^<]+)<\/published>/)?.[1] || '');
       if (!id || Number.isNaN(published)) continue;
-      const views = entry.getElementsByTagNameNS(NS.media, 'statistics')[0]?.getAttribute('views');
+      const views = entry.match(/<media:statistics[^>]*\bviews="(\d+)"/)?.[1];
       out.push({
         id,
-        title: tagText(entry, NS.atom, 'title'),
+        title: decodeEntities(entry.match(/<title>([^<]*)<\/title>/)?.[1] || ''),
         published,
         views: views == null ? null : Number(views),
         kind,
       });
     }
     return out;
+  };
+
+  async function fetchPlaylistFeed(playlistId, kind) {
+    const res = await fetch(`${ORIGIN}/feeds/videos.xml?playlist_id=${playlistId}`, { credentials: 'omit' });
+    // 404 = the channel has nothing of this kind (e.g. no Shorts).
+    if (res.status === 404) return [];
+    if (!res.ok) {
+      const err = new Error(`feed ${playlistId}: ${res.status}`);
+      err.status = res.status;
+      throw err;
+    }
+    const xml = await res.text();
+    if (!xml.includes('<feed')) throw new Error(`feed ${playlistId}: not a feed`);
+    return YCS.parseFeed(xml, kind);
   }
 
-  YCS.getCachedFeeds = async () => (await chrome.storage.local.get(FEEDS_KEY))[FEEDS_KEY] || {};
+  YCS.getCachedFeeds = async () => (await chrome.storage.local.get(YCS.KEYS.feeds))[YCS.KEYS.feeds] || {};
+
+  function newestUpload(entry) {
+    let newest = 0;
+    for (const k in entry?.kinds || {}) {
+      for (const v of entry.kinds[k] || []) if (v.published > newest) newest = v.published;
+    }
+    return newest;
+  }
+
+  // Channels that posted recently are checked often, quiet ones rarely.
+  YCS.checkInterval = (entry, settings) => {
+    const base = Math.max(5, Number(settings.refreshMinutes) || YCS.DEFAULTS.refreshMinutes) * 60 * 1000;
+    const newest = newestUpload(entry);
+    const age = newest ? Date.now() - newest : Infinity;
+    if (age < DAY) return base;
+    if (age < 7 * DAY) return Math.max(base, HOUR);
+    return Math.max(base, 6 * HOUR);
+  };
 
   YCS.refreshFeeds = async (channels, settings, { force = false, onProgress } = {}) => {
     const cache = await YCS.getCachedFeeds();
     const kinds = YCS.wantedKinds(settings);
-    const ttl = Math.max(1, Number(settings.refreshMinutes) || 20) * 60 * 1000;
     const started = Date.now();
 
-    const isStale = (e) => force || !e || !e.fetchedAt || started - e.fetchedAt > ttl;
+    const isStale = (e) => force || !e?.fetchedAt || started - e.fetchedAt >= YCS.checkInterval(e, settings);
     const todo = channels.filter((c) => {
       const e = cache[c.id];
-      return isStale(e) || kinds.some((k) => !e.kinds?.[k]);
+      return isStale(e) || kinds.some((k) => !e?.kinds?.[k]);
     });
+    // Most recently active channels first, so the top of the list fills in first.
+    todo.sort((a, b) => newestUpload(cache[b.id]) - newestUpload(cache[a.id]));
 
+    const save = () => chrome.storage.local.set({ [YCS.KEYS.feeds]: cache });
+    let lastSave = Date.now();
+    let changedSinceSave = false;
     let done = 0;
     let failed = 0;
-    await pool(todo, CONCURRENCY, async (c) => {
+    let throttled = false;
+    let next = 0;
+
+    const work = async (c) => {
       const entry = cache[c.id] || { kinds: {} };
       entry.kinds = entry.kinds || {};
       const stale = isStale(entry);
@@ -317,30 +361,50 @@
         if (!stale && entry.kinds[kind]) continue;
         try {
           entry.kinds[kind] = await fetchPlaylistFeed(PLAYLIST_PREFIX[kind] + c.id.slice(2), kind);
+          changedSinceSave = true;
         } catch (e) {
-          console.warn('[Subscriptions, Sorted]', c.title, e.message);
           ok = false;
+          if (e.status === 429 || e.status === 503) {
+            if (!throttled) console.warn('[Subscriptions, Sorted] YouTube is rate-limiting; slowing down');
+            throttled = true;
+            await sleep(2000);
+          } else {
+            console.warn('[Subscriptions, Sorted]', c.title, e.message);
+          }
+          break;
         }
       }
       if (ok && stale) entry.fetchedAt = Date.now();
       if (!ok) failed++;
       cache[c.id] = entry;
       done++;
-      if (done % 40 === 0) await chrome.storage.local.set({ [FEEDS_KEY]: cache });
-      onProgress?.(done, todo.length, cache);
+      if (changedSinceSave && Date.now() - lastSave > SAVE_EVERY_MS) {
+        lastSave = Date.now();
+        changedSinceSave = false;
+        await save();
+      }
+      await onProgress?.(done, todo.length, failed);
+    };
+
+    const workers = Array.from({ length: Math.min(FAST_LIMIT, todo.length) }, async (_, w) => {
+      while (next < todo.length) {
+        if (throttled && w >= SLOW_LIMIT) return;
+        await work(todo[next++]);
+      }
     });
+    await Promise.all(workers);
 
     // Forget channels you've unsubscribed from.
     const ids = new Set(channels.map((c) => c.id));
     for (const id of Object.keys(cache)) if (!ids.has(id)) delete cache[id];
 
-    await chrome.storage.local.set({ [FEEDS_KEY]: cache });
-    return { cache, failed, checked: todo.length };
+    await save();
+    return { cache, failed, checked: todo.length, throttled };
   };
 
   YCS.buildList = (channels, cache, settings) => {
     const kinds = YCS.wantedKinds(settings);
-    const maxAge = Number(settings.maxAgeDays) > 0 ? Number(settings.maxAgeDays) * 86400000 : Infinity;
+    const maxAge = Number(settings.maxAgeDays) > 0 ? Number(settings.maxAgeDays) * DAY : Infinity;
     const now = Date.now();
     const seen = new Set();
     const out = [];
@@ -359,5 +423,5 @@
     return out;
   };
 
-  YCS.clearCache = () => chrome.storage.local.remove([CHANNELS_KEY, FEEDS_KEY]);
+  YCS.clearCache = () => chrome.storage.local.remove([YCS.KEYS.channels, YCS.KEYS.feeds, YCS.KEYS.progress]);
 })();

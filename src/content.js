@@ -1,31 +1,37 @@
 // Page layer: on youtube.com/feed/subscriptions, hides YouTube's own sections
-// and shows one grid of uploads, newest first.
+// and shows one grid of uploads, newest first. Feeds are fetched by the
+// background worker; this script reads the cache and redraws when it changes.
 'use strict';
 
 (() => {
   const YCS = globalThis.YCS;
+  const K = YCS.KEYS;
   const PAGE = '/feed/subscriptions';
   const PAGE_SIZE = 48;
   const HOST_SELECTOR = 'ytd-browse[page-subtype="subscriptions"]';
-  const LAST_SEEN_KEY = 'ycs_lastSeen';
-  const FORCE_KEY = 'ycs_forceRefresh';
+  const STALE_PROGRESS_MS = 2 * 60 * 1000;
 
   let settings = { ...YCS.DEFAULTS };
   let channels = [];
+  let partial = false;
   let cache = {};
+  let progress = null;
   let list = [];
   let shown = 0;
-  let refreshing = false;
-  let lastRefresh = 0;
+  let loadingChannels = false;
   let lastSeen = 0;
   let navToken = 0;
   let wasActive = false;
+  let renderQueued = false;
+
+  // Cards are kept and reused between redraws so images don't reload and
+  // the grid doesn't flash when new uploads arrive.
+  const cards = new Map();
 
   let root = null;
   let grid = null;
   let statusEl = null;
   let sentinel = null;
-  let observer = null;
 
   const lang = document.documentElement.lang || undefined;
   const rtf = new Intl.RelativeTimeFormat(lang, { numeric: 'auto' });
@@ -33,6 +39,8 @@
   const fullDate = new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short' });
 
   const isSubsPage = () => location.pathname === PAGE;
+  const isActive = () => settings.enabled && isSubsPage();
+  const isRunning = () => Boolean(progress?.running && Date.now() - (progress.at || 0) < STALE_PROGRESS_MS);
 
   // ---------- formatting ----------
 
@@ -89,8 +97,8 @@
     header.append(statusEl);
 
     const refreshBtn = el('button', 'ycs-btn', 'Refresh');
-    refreshBtn.title = 'Re-check every channel now';
-    refreshBtn.addEventListener('click', () => loadAndRender(true));
+    refreshBtn.title = 'Re-read your channel list and re-check every channel now';
+    refreshBtn.addEventListener('click', () => load(true));
 
     const nativeBtn = el('button', 'ycs-btn ycs-native-toggle', "Show YouTube's version");
     nativeBtn.addEventListener('click', () => {
@@ -107,13 +115,12 @@
 
     root.append(header, grid, sentinel);
 
-    observer = new IntersectionObserver(
+    new IntersectionObserver(
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) appendMore();
       },
       { rootMargin: '1200px 0px' }
-    );
-    observer.observe(sentinel);
+    ).observe(sentinel);
   }
 
   function mount(host) {
@@ -131,9 +138,28 @@
     statusEl.classList.toggle('ycs-error', isError);
   }
 
+  function updateStatus() {
+    if (!statusEl) return;
+    if (loadingChannels && !channels.length) return setStatus('Loading your channel list…');
+    if (isRunning()) {
+      const { done = 0, total = 0 } = progress;
+      return setStatus(total ? `Checking channels ${done}/${total}…` : 'Checking channels…');
+    }
+    if (progress?.error) return setStatus(`Error: ${progress.error}`, true);
+
+    const n = channels.length;
+    const parts = [`${list.length} uploads from ${n} channel${n === 1 ? '' : 's'}`];
+    if (settings.maxAgeDays > 0) parts.push(`last ${settings.maxAgeDays} days`);
+    if (progress?.finishedAt) parts.push(`checked ${ago(progress.finishedAt)}`);
+    if (progress?.throttled) parts.push('YouTube asked to slow down, will retry soon');
+    else if (progress?.failed) parts.push(`${progress.failed} channel${progress.failed === 1 ? '' : 's'} failed, will retry`);
+    if (partial) parts.push('channel list may be incomplete');
+    setStatus(parts.join(' · '));
+  }
+
   // ---------- rendering ----------
 
-  function card(v) {
+  function buildCard(v) {
     const href = v.kind === 'shorts' ? `/shorts/${v.id}` : `/watch?v=${v.id}`;
     const channelHref = `/channel/${v.channel.id}`;
 
@@ -169,24 +195,35 @@
     title.title = v.title;
     const chan = el('a', 'ycs-channel', v.channel.title);
     chan.href = channelHref;
-
-    const parts = [];
-    if (v.views != null && v.views > 0) parts.push(`${compact.format(v.views)} views`);
-    parts.push(ago(v.published));
-    const meta = el('div', 'ycs-meta', parts.join(' • '));
+    const meta = el('div', 'ycs-meta');
     meta.title = fullDate.format(v.published);
 
     text.append(title, chan, meta);
     details.append(avatar, text);
     c.append(thumb, details);
-    return c;
+    return { node: c, meta };
+  }
+
+  function cardFor(v) {
+    let entry = cards.get(v.id);
+    if (!entry) {
+      entry = buildCard(v);
+      cards.set(v.id, entry);
+    }
+    // Views and "x hours ago" change over time; update them in place.
+    const parts = [];
+    if (v.views != null && v.views > 0) parts.push(`${compact.format(v.views)} views`);
+    parts.push(ago(v.published));
+    const text = parts.join(' • ');
+    if (entry.meta.textContent !== text) entry.meta.textContent = text;
+    return entry.node;
   }
 
   function appendMore() {
     if (!grid || shown >= list.length) return;
     const next = Math.min(list.length, shown + PAGE_SIZE);
     const frag = document.createDocumentFragment();
-    for (let i = shown; i < next; i++) frag.append(card(list[i]));
+    for (let i = shown; i < next; i++) frag.append(cardFor(list[i]));
     grid.append(frag);
     shown = next;
   }
@@ -194,68 +231,84 @@
   function render() {
     if (!grid) return;
     list = YCS.buildList(channels, cache, settings);
-    const keep = Math.max(PAGE_SIZE, shown);
-    grid.replaceChildren();
-    shown = 0;
     if (!list.length) {
-      const msg = refreshing || !channels.length ? 'Checking your channels…' : 'No uploads in this time range.';
-      grid.append(el('div', 'ycs-empty', msg));
+      shown = 0;
+      const msg =
+        loadingChannels || isRunning() || !channels.length ? 'Checking your channels…' : 'No uploads in this time range.';
+      grid.replaceChildren(el('div', 'ycs-empty', msg));
+      updateStatus();
       return;
     }
-    while (shown < Math.min(keep, list.length)) appendMore();
+    const count = Math.min(list.length, Math.max(PAGE_SIZE, shown));
+    const nodes = new Array(count);
+    for (let i = 0; i < count; i++) nodes[i] = cardFor(list[i]);
+    // Skip DOM work when nothing moved.
+    const current = grid.children;
+    let same = current.length === count;
+    for (let i = 0; same && i < count; i++) same = current[i] === nodes[i];
+    if (!same) grid.replaceChildren(...nodes);
+    shown = count;
+
+    if (cards.size > 4000) {
+      const keep = new Set(list.map((v) => v.id));
+      for (const id of cards.keys()) if (!keep.has(id)) cards.delete(id);
+    }
+    updateStatus();
   }
 
-  function summary(result) {
-    const n = channels.length;
-    let s = `${list.length} uploads from ${n} channel${n === 1 ? '' : 's'}`;
-    if (settings.maxAgeDays > 0) s += ` · last ${settings.maxAgeDays} days`;
-    if (result?.failed) s += ` · ${result.failed} channel${result.failed === 1 ? '' : 's'} failed, will retry`;
-    return s;
+  // Coalesce bursts of storage updates into one redraw per frame.
+  function queueRender() {
+    if (renderQueued) return;
+    renderQueued = true;
+    requestAnimationFrame(() => {
+      renderQueued = false;
+      if (isActive()) render();
+    });
   }
 
   // ---------- data ----------
 
-  async function loadAndRender(force = false) {
-    if (refreshing) return;
-    refreshing = true;
+  async function askBackgroundToRefresh(force) {
     try {
-      setStatus(force ? 'Reloading your channel list…' : 'Loading…');
+      await chrome.runtime.sendMessage({ type: 'ycs-refresh', force });
+    } catch (e) {
+      // Happens after the extension is reloaded while this tab stays open.
+      setStatus('Extension was updated. Reload this tab.', true);
+    }
+  }
+
+  async function load(force = false) {
+    if (loadingChannels) return;
+    loadingChannels = true;
+    try {
+      const stored = await chrome.storage.local.get([K.feeds, K.progress, K.channels]);
+      cache = stored[K.feeds] || {};
+      progress = stored[K.progress] || null;
+      if (stored[K.channels]?.list) {
+        channels = stored[K.channels].list;
+        partial = Boolean(stored[K.channels].partial);
+      }
+      render(); // instant, from cache
+
       const ch = await YCS.getChannels(force);
       channels = ch.list;
-      cache = await YCS.getCachedFeeds();
+      partial = Boolean(ch.partial);
+      loadingChannels = false;
       render();
-      const hadData = list.length > 0;
-      if (hadData) setStatus(summary());
-
-      let lastPaint = Date.now();
-      const result = await YCS.refreshFeeds(channels, settings, {
-        force,
-        onProgress: (done, total, c) => {
-          cache = c;
-          setStatus(`Checking channels ${done}/${total}…`);
-          if (!hadData && Date.now() - lastPaint > 1500) {
-            lastPaint = Date.now();
-            render();
-          }
-        },
-      });
-      cache = result.cache;
-      lastRefresh = Date.now();
-      render();
-      setStatus(summary(result) + (ch.partial ? ' · channel list may be incomplete' : ''));
+      await askBackgroundToRefresh(force);
     } catch (e) {
       console.error('[Subscriptions, Sorted]', e);
       setStatus(`Error: ${e.message}`, true);
     } finally {
-      refreshing = false;
+      loadingChannels = false;
     }
   }
 
   async function markVisit() {
-    const stored = (await chrome.storage.local.get(LAST_SEEN_KEY))[LAST_SEEN_KEY] || 0;
     // Keep the previous visit's time for this page view so NEW badges stay put.
-    lastSeen = stored;
-    await chrome.storage.local.set({ [LAST_SEEN_KEY]: Date.now() });
+    lastSeen = (await chrome.storage.local.get(K.lastSeen))[K.lastSeen] || 0;
+    cards.clear();
+    await chrome.storage.local.set({ [K.lastSeen]: Date.now() });
   }
 
   // ---------- navigation ----------
@@ -264,7 +317,7 @@
     const token = ++navToken;
     settings = await YCS.getSettings();
     const html = document.documentElement;
-    const active = settings.enabled && isSubsPage();
+    const active = isActive();
     html.classList.toggle('ycs-on', active);
     if (!active) {
       wasActive = false;
@@ -281,8 +334,7 @@
       wasActive = true;
       await markVisit();
     }
-    render();
-    await loadAndRender();
+    await load();
   }
 
   document.addEventListener('yt-navigate-finish', onNavigate);
@@ -290,16 +342,23 @@
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'sync') {
+      cards.clear();
       onNavigate();
-    } else if (area === 'local' && changes[FORCE_KEY] && isSubsPage() && settings.enabled) {
-      loadAndRender(true);
+      return;
     }
+    if (area !== 'local') return;
+    if (changes[K.feeds]) cache = changes[K.feeds].newValue || {};
+    if (changes[K.channels]?.newValue?.list) channels = changes[K.channels].newValue.list;
+    if (changes[K.progress]) progress = changes[K.progress].newValue || null;
+    if (!isActive()) return;
+    if (changes[K.force]) load(true);
+    else if (changes[K.feeds] || changes[K.channels]) queueRender();
+    else if (changes[K.progress]) updateStatus();
   });
 
-  // Keep the page fresh while it's open.
+  // Keep "x minutes ago" current.
   setInterval(() => {
-    if (!isSubsPage() || !settings.enabled || document.hidden || refreshing) return;
-    if (Date.now() - lastRefresh > settings.refreshMinutes * 60 * 1000) loadAndRender();
+    if (isActive() && !document.hidden) render();
   }, 60 * 1000);
 
   onNavigate();

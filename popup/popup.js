@@ -26,13 +26,14 @@
   }
 
   document.getElementById('refresh').addEventListener('click', async () => {
-    await chrome.storage.local.set({ ycs_forceRefresh: Date.now() });
-    msg.textContent = 'Refreshing open subscriptions pages…';
+    await chrome.runtime.sendMessage({ type: 'ycs-refresh', force: true });
+    msg.textContent = 'Re-checking every channel…';
   });
 
   document.getElementById('clear').addEventListener('click', async () => {
     await YCS.clearCache();
-    await chrome.storage.local.set({ ycs_forceRefresh: Date.now() });
-    msg.textContent = 'Cache cleared. Open subscriptions pages will reload everything.';
+    // Open subscriptions pages re-read the channel list and start over.
+    await chrome.storage.local.set({ [YCS.KEYS.force]: Date.now() });
+    msg.textContent = 'Cache cleared. Open the subscriptions page to rebuild it.';
   });
 })();
