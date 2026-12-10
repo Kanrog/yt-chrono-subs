@@ -1,0 +1,38 @@
+# Builds the install zip and publishes a GitHub release whenever a version
+# tag is pushed, e.g.:  git tag v1.2.0 && git push origin v1.2.0
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check that manifest.json matches the tag
+        run: |
+          v=$(jq -r .version manifest.json)
+          if [ "v$v" != "$GITHUB_REF_NAME" ]; then
+            echo "manifest.json says $v but the tag is $GITHUB_REF_NAME"
+            exit 1
+          fi
+
+      # Files sit at the top of the zip, so "Extract All" gives one folder
+      # with manifest.json directly inside: the folder Chrome asks for.
+      - name: Build zip
+        run: zip -r subscriptions-sorted.zip manifest.json background.js src popup icons
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" subscriptions-sorted.zip \
+            --title "Subscriptions, Sorted $GITHUB_REF_NAME" \
+            --notes-file .github/release-notes.md \
+            --generate-notes
